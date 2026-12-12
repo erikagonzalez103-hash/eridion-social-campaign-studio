@@ -2678,7 +2678,7 @@ textarea { min-height: 80px; line-height: 1.6; }
     </div>
     <div class="header-meta">
       <div id="current-date"></div>
-      <div style="margin-top:2px">v3.4 · build <span id="build-stamp">2026-12-12 11:40</span></div>
+      <div style="margin-top:2px">v3.4 · build <span id="build-stamp">2026-12-12 12:55</span></div>
     </div>
   </header>
 
@@ -4797,6 +4797,8 @@ document.addEventListener('DOMContentLoaded', function() {
   document.getElementById('current-date').textContent = new Date().toLocaleDateString('en-US',{weekday:'long',year:'numeric',month:'long',day:'numeric'});
   loadKeys(); wireAutoSaveKeys(); loadKB(); renderBuckets(); updateIndicators();
   loadLibrary(); renderLibrary();
+  // Offer back any draft that was being edited but never saved to a post.
+  try{ offerEditorDraftRestore(); }catch(e){}
   calWeekStart = getWeekStart(new Date()); renderCalendar();
   highlightStep('today'); refreshSteps();
   renderBriefingLibrary();
@@ -7774,10 +7776,109 @@ function blogHtmlToMarkdown(html){
 // writes once typing settles rather than on every keystroke. This is what makes
 // a Step 4 blog edit survive - and what makes Spin Week read the edited text,
 // since it spins from the stored library item, not from the editor.
+// \u2500\u2500 THE UNSAVED DRAFT \u2500\u2500
+// queueEditorSave used to begin "if(!editorLibraryId) return", and
+// editorLibraryId is set ONLY by saving to or loading from the Library -- and
+// cleared on every fresh generate. So a blog you generated and then edited
+// lived in the DOM and nowhere else: close the tab and it was gone, with the
+// status line still reading "Ready". Erika: "I don't think any changes I make
+// in the blog are being saved." She was right, and it is the dangerous version
+// of that bug, because nothing said so.
+//
+// Bound to a post, edits still go to the Library exactly as before. Unbound,
+// they go to a single draft slot that survives a reload and is offered back,
+// which keeps half-finished generations out of the Library while losing none
+// of the typing.
+const EDITOR_DRAFT_KEY='eridion_editor_draft_v1';
+
+function saveEditorDraft(){
+  try{
+    const blog=(typeof generatedBlog==='string')?generatedBlog:'';
+    const li=(typeof generatedLinkedIn==='string')?generatedLinkedIn:'';
+    if(!blog.trim() && !li.trim()){ localStorage.removeItem(EDITOR_DRAFT_KEY); return; }
+    localStorage.setItem(EDITOR_DRAFT_KEY, JSON.stringify({
+      blog:blog, linkedin:li,
+      hashtags:Array.isArray(generatedHashtags)?generatedHashtags:[],
+      voice:(typeof currentStream==='string')?currentStream:'',
+      topic:(document.getElementById('topic-input')||{}).value||'',
+      at:Date.now()
+    }));
+  }catch(_){}
+}
+function readEditorDraft(){
+  try{ const d=JSON.parse(localStorage.getItem(EDITOR_DRAFT_KEY)||'null'); return (d&&(d.blog||d.linkedin))?d:null; }
+  catch(_){ return null; }
+}
+function clearEditorDraft(){ try{ localStorage.removeItem(EDITOR_DRAFT_KEY); }catch(_){} }
+
 function queueEditorSave(){
-  if(!editorLibraryId) return;
   clearTimeout(editorSaveTimer);
-  editorSaveTimer=setTimeout(saveEditorToLibrary, 800);
+  editorSaveTimer=setTimeout(function(){
+    // renderDraftNotice removes itself once bound, so it must run on BOTH
+    // branches or the warning stays on screen after the post is saved.
+    if(editorLibraryId){ saveEditorToLibrary(); clearEditorDraft(); renderDraftNotice(); return; }
+    // Not in the Library yet. Keep the text, and SAY so -- "Ready" while the
+    // only copy sits in the DOM is how work gets lost.
+    saveEditorDraft();
+    setStatus('Draft kept in this browser \u2014 not in the Library yet', false);
+    renderDraftNotice();
+  }, 800);
+}
+
+// A line under the blog box, only while the draft is unbound, with the one
+// button that fixes it.
+function renderDraftNotice(){
+  const host=document.getElementById('blog-tell-warn');
+  if(!host) return;
+  let el=document.getElementById('draft-notice');
+  const unbound = !editorLibraryId && (((typeof generatedBlog==='string')&&generatedBlog.trim()) || ((typeof generatedLinkedIn==='string')&&generatedLinkedIn.trim()));
+  if(!unbound){ if(el) el.remove(); return; }
+  if(!el){
+    el=document.createElement('div');
+    el.id='draft-notice';
+    el.style.cssText='font-size:11px;line-height:1.6;color:#B45309;background:rgba(180,83,9,0.06);border:1px solid rgba(180,83,9,0.25);border-radius:4px;padding:8px 10px;margin:6px 0';
+    host.parentNode.insertBefore(el, host);
+  }
+  el.innerHTML='This draft is <strong>not in the Library</strong>. Your edits are kept in this browser and will come back if you reload, '
+    + 'but they are not on the post until you save. '
+    + '<button type="button" class="action-btn" style="font-size:11px;padding:2px 8px;margin-left:4px" onclick="saveCurrentToLibrary()">Save to Library</button>';
+}
+
+// Offered, never applied behind her back: silently replacing what is on screen
+// is its own way to lose work.
+function offerEditorDraftRestore(){
+  const d=readEditorDraft();
+  if(!d) return;
+  if(((typeof generatedBlog==='string')&&generatedBlog.trim()) || ((typeof generatedLinkedIn==='string')&&generatedLinkedIn.trim())) return;
+  const host=document.getElementById('blog-tell-warn');
+  if(!host) return;
+  const when=new Date(d.at||Date.now()).toLocaleString();
+  const el=document.createElement('div');
+  el.id='draft-restore';
+  el.style.cssText='font-size:12px;line-height:1.6;color:var(--navy,#1F2A4A);background:var(--off-white,#F5F6F8);border:1px solid var(--hairline,#E6E8EC);border-left:3px solid var(--navy,#1F2A4A);border-radius:4px;padding:10px 12px;margin:6px 0';
+  el.innerHTML='An unsaved draft from <strong>'+escapeHTML(when)+'</strong> is still here. '
+    + '<button type="button" class="action-btn" style="font-size:11px;padding:2px 8px;margin-left:4px" onclick="restoreEditorDraft()">Restore it</button> '
+    + '<button type="button" class="action-btn" style="font-size:11px;padding:2px 8px" onclick="clearEditorDraft();document.getElementById(\'draft-restore\').remove()">Discard</button>';
+  host.parentNode.insertBefore(el, host);
+}
+
+function restoreEditorDraft(){
+  const d=readEditorDraft();
+  if(!d){ showToast('That draft is gone','error'); return; }
+  generatedBlog=d.blog||'';
+  generatedLinkedIn=d.linkedin||'';
+  generatedHashtags=Array.isArray(d.hashtags)?d.hashtags.slice():[];
+  const bo=document.getElementById('blog-output');
+  // formatBlogHTML is what every other path uses to render a blog, so a
+  // restored draft comes back with its headings rather than as one flat block.
+  if(bo && generatedBlog) bo.innerHTML=formatBlogHTML(generatedBlog);
+  const lo=document.getElementById('linkedin-output');
+  if(lo && generatedLinkedIn) lo.textContent=generatedLinkedIn;
+  const n=document.getElementById('draft-restore'); if(n) n.remove();
+  if(typeof updateCharCount==='function') updateCharCount();
+  if(typeof renderBlogTellWarn==='function') renderBlogTellWarn();
+  renderDraftNotice();
+  showToast('Draft restored \u2014 save it to the Library to keep it on a post','success');
 }
 function saveEditorToLibrary(){
   if(!editorLibraryId) return false;
@@ -9742,6 +9843,8 @@ function saveCurrentToLibrary(){
   }
   const entry=addToLibrary(payload);
   editorLibraryId=entry.id;   // further edits now update this new post
+  clearEditorDraft();
+  if(typeof renderDraftNotice==='function') renderDraftNotice();
   renderLibrary();
   showToast(`Saved to library (${entry.voice})`,'success');
 }
@@ -10114,6 +10217,8 @@ function loadFromLibrary(id){
   const it=library.find(x=>x.id===id);
   if(!it) return;
   editorLibraryId=id;   // edits now flow back to this post
+  clearEditorDraft();
+  if(typeof renderDraftNotice==='function') renderDraftNotice();
   generatedLinkedIn=it.linkedin_text||'';
   generatedBlog=it.blog_text||'';
   generatedHashtags=it.hashtags||[];
