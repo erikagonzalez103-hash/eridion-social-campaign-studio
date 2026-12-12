@@ -2678,7 +2678,7 @@ textarea { min-height: 80px; line-height: 1.6; }
     </div>
     <div class="header-meta">
       <div id="current-date"></div>
-      <div style="margin-top:2px">v3.4 · build <span id="build-stamp">2026-12-12 12:55</span></div>
+      <div style="margin-top:2px">v3.4 · build <span id="build-stamp">2026-12-12 14:30</span></div>
     </div>
   </header>
 
@@ -11771,7 +11771,7 @@ const ARC_FORMAT_DEFS=`- "quote": a single sharp line from the post works as a p
 - "chart": the day compares 2-4 numbers (e.g. 91% vs 83% light transmission, or a before/after). PREFER this over stat/infographic whenever the point is a quantitative comparison — it's rendered as a real, accurate bar chart. Fields: chart_headline (the SCROLL-STOPPING hook/takeaway, <=8 words — the story, NOT the metric name; e.g. "The clarity the high end now notices"), chart_title (the small metric label/eyebrow, e.g. "Visible light transmitted", <=30 chars), chart_items = array of 2-3 {"label","value"} (value like "91%" or "20 yrs"; label 1-2 words), chart_caption (OPTIONAL, <=12 words — the "so what"; omit it entirely rather than padding, and never write two sentences).
 - "carousel": the day tells a LONGER story worth multiple slides — a step-by-step, a before/after, a 3-part argument. Carousels earn more clicks, so use one when a day genuinely has a sequence (not every day). Fields: carousel_slides = array of 3-5 {"slide_title" (<=6 words), "slide_body" (<=12 words)}, building a clear narrative across slides. A slide is a billboard, not a paragraph — if a thought needs 20 words, split it across two slides or cut it. For Quinta & Co / Practice voice days, shape the carousel as Q&A pairs (GEO playbook): slide 1 poses the question the post answers, slide 2 states the answer plainly, later slides deepen it.
 - "stock": a real-world photograph fits better than anything generated. Fields: stock_query (2-4 concrete words, searchable on Unsplash).
-- "image": a conceptual/artistic generated image fits best. Fields: image_prompt (vivid and SPECIFIC — name the concrete subject, material, object, or place the post is actually about, e.g. "antiqued mirror panels installed on a coffered ceiling," not just "a ceiling"; photographic or illustrative; NO text on screen).`;
+- "image": a conceptual/artistic generated image fits best. Fields: image_prompt — describe a picture that ARGUES the post's point, not one that decorates it. Still name a concrete subject, material, object, place or action ("antiqued mirror panels installed on a coffered ceiling", never "a ceiling"), but CHOOSE that subject because it shows the post's specific tension or claim. TEST IT BEFORE YOU WRITE IT: someone who sees only this picture, with no caption, should be able to say roughly what the post argues. If the picture would suit any post on any topic it has failed — a person at a laptop, hands on a desk, a tidy workspace or a thoughtful figure in good light fail that test for every post ever written. When the post is about an idea rather than a thing, find the object or action that ENACTS the idea, and check it enacts the post's side of it and not the opposite. Photographic or illustrative; NO text on screen.`;
 // Only fields an image prompt actually renders. eyebrow/kicker/hero_stat/sub_label/
 // benefits/closing_emphasis were left over from the deleted local card renderer —
 // the model filled them and every builder dropped them, which primed it to think of
@@ -12068,7 +12068,14 @@ function buildPromptForDayBase(voice, format, spec, fallbackText){
   const ground=(fallbackText||'').replace(/\s+/g,' ').slice(0,400);
   const scene=spec.image_prompt||spec.stock_query||'';
   return QUALITY_BAR+(brief?brief+'\n\n':'')+
-    'Create ONE on-brand image (1:1 square) for this post — show the SPECIFIC subject it describes, EN SITU in a real luxury setting (wide enough to read the room), not a texture close-up. No text in the image.'+
+    // "EN SITU in a real luxury setting" was hardcoded for EVERY voice. It is
+    // Eridion's register ($1M+ homes) and it was pushing Quinta and The
+    // Practice toward tasteful decorative rooms on posts about ideas.
+    'Create ONE on-brand image (1:1 square) for this post.'+
+    (voice==='eridion'
+      ? ' Show the SPECIFIC subject it describes, EN SITU in a real luxury residential setting, wide enough to read the room, not a texture close-up.'
+      : ' Show something SPECIFIC and physical, in a real setting that fits the brand above — wide enough to read, not a texture close-up.')+
+    ' THE PICTURE MUST CARRY THE POST’S ARGUMENT, not decorate it. Someone scrolling sees the image before they read a word, and stops only if the image itself tells them something: a stranger seeing ONLY this picture should be able to say roughly what the post claims. If it would suit any post on any topic, it has failed. Check too that it does not show the OPPOSITE of the point — a neat numbered sequence under a post about non-linear thinking argues against the post. No text in the image.'+
     (scene?('\n\nSubject / art direction: '+scene):'')+
     (ground?('\n\nPost context: '+ground):'')+
     REAL_PHOTO_GUIDE;
@@ -13484,7 +13491,7 @@ async function imageChatFormatBrief(it, fmt, note){
   const STANDS_ALONE=' THE PIECE MUST MAKE SENSE WITH NO CAPTION. Someone scrolling sees the image before they read a word of the post, and stops only if the image itself tells them something. A figure, a claim or a line that needs the caption to be understood has failed. Carry the comparison or the consequence on the card itself.';
   const assertion = TYPOGRAPHIC.indexOf(chosen)>=0
     ? 'MAKE A '+String(ASSET_FMT_LABEL[chosen]||chosen).toUpperCase()+'. This is a DESIGNED TYPOGRAPHIC PIECE, not a photograph. The words specified below MUST appear in the image, rendered as the subject - an image with no text on it is a failed result. Where the brand brief names photography as its primary visual language, that does NOT apply to this piece: follow the brand for palette, type and restraint only. Do not substitute a still-life, a desk scene or any photograph for the card.'+STANDS_ALONE
-    : 'MAKE A PHOTOGRAPHIC IMAGE in this brand, with the scene carrying the idea \u2014 choose a subject that means something without words doing the work. A short headline and a call to action MAY be set over it where the post needs them, and when they are, they follow the type sizes and the CTA rules below; the photograph still has to work as a photograph underneath.'
+    : 'MAKE A PHOTOGRAPHIC IMAGE in this brand, with the scene carrying the idea \u2014 choose a subject that means something without words doing the work. THE PICTURE ARGUES THE POINT, it does not decorate it: a stranger seeing only this photograph, with no caption and no headline, should be able to say roughly what the post claims. A tidy desk, a person at a laptop, hands arranging objects in nice light \u2014 these suit any post ever written and so carry nothing. Check too that the scene does not depict the OPPOSITE of the argument. A short headline and a call to action MAY be set over it where the post needs them, and when they are, they follow the type sizes and the CTA rules below; the photograph still has to work as a photograph underneath.'
   const typo = TYPOGRAPHIC.indexOf(chosen)>=0;
   // CTA on every format; the page-setting tests only where a page is set.
   // The brand brief is stripped from this message a few lines above and sent as
