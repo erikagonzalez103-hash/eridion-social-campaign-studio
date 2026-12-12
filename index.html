@@ -2678,7 +2678,7 @@ textarea { min-height: 80px; line-height: 1.6; }
     </div>
     <div class="header-meta">
       <div id="current-date"></div>
-      <div style="margin-top:2px">v3.4 · build <span id="build-stamp">2026-11-25 10:15</span></div>
+      <div style="margin-top:2px">v3.4 · build <span id="build-stamp">2026-12-12 11:40</span></div>
     </div>
   </header>
 
@@ -4197,6 +4197,16 @@ function extractFigures(text){
     /\b\d{1,3}(?:,\d{3})+\b/g,
     /\b\d{2,}\b/g,
   ];
+  // A citation YEAR is an attribution, not a claim. "Hello Klarity (2025)" and
+  // "Small Business Institute Journal (2019)" were being reported as invented
+  // figures every single time -- and could never be anything else, because
+  // sourceFigureSet deliberately strips dates out of the haystack, so a year in
+  // the draft has nothing to match against. Three false alarms buried whatever
+  // real invented number might have been in the list.
+  // A bare four-digit year is never the claim being checked; the claims are
+  // percentages, money, counts and ranges, and those have their own patterns
+  // (2,000 keeps its comma and is caught above).
+  const isYear = v => /^(19|20)\d{2}$/.test(String(v).trim());
   const taken=[], out=[], seen=new Set();
   const overlaps=(a,b)=>taken.some(t=>a<t.end&&b>t.start);
   pats.forEach(re=>{
@@ -4206,6 +4216,7 @@ function extractFigures(text){
       if(overlaps(a,b)) continue;
       taken.push({start:a,end:b});
       const raw=m[0].trim(), key=raw.toLowerCase();
+      if(isYear(raw)) continue;
       if(seen.has(key)) continue;
       seen.add(key);
       out.push({raw, context:text.slice(Math.max(0,a-60), Math.min(text.length,b+60)).replace(/\s+/g,' ').trim()});
@@ -4306,7 +4317,8 @@ function runFactCheck(){
   if(bad.length){
     parts.push(card('#DC2626','✗ '+bad.length+' figure'+(bad.length===1?'':'s')+' not found in any selected source',
       bad.map(f=>'<div style="font-size:12px;margin-top:6px"><strong>'+escapeHTML(f.raw)+'</strong> — <span style="color:var(--text-muted)">…'+escapeHTML(f.context)+'…</span></div>').join('')
-      + '<div style="font-size:11px;color:var(--text-muted);margin-top:8px">Cut the number or replace it with one a source actually states. A sentence without a figure is publishable; an invented figure is not.</div>'));
+      + '<div style="font-size:11px;color:var(--text-muted);margin-top:8px">Cut the number or replace it with one a source actually states. A sentence without a figure is publishable; an invented figure is not.</div>'
+      + '<div style="margin-top:10px"><button type="button" class="action-btn" style="font-size:12px" onclick="fixFlaggedFigures()">\u2726 Rewrite these sentences without the figures</button> <button type="button" class="action-btn" id="factfix-undo" style="font-size:12px;display:none" onclick="undoBlogRewrite()">\u21a9 Undo</button><div id="factfix-status" style="font-size:11px;color:var(--text-muted);margin-top:6px"></div></div>'));
   }
   const good=r.figures.filter(f=>f.ok);
   if(good.length){
@@ -4327,6 +4339,108 @@ function runFactCheck(){
     parts.unshift(card('var(--green,#32A200)','✓ Nothing unverifiable found','<div style="font-size:12px;color:var(--text-muted);margin-top:4px">Every figure traces to a selected source and every link is known. This checks internal consistency only — it cannot tell you a source is itself wrong, or that a live URL still says what it said.</div>'));
   }
   box.innerHTML=parts.join('');
+}
+
+// \u2500\u2500 FIX THE FLAGGED FIGURES \u2500\u2500
+// The check reported and stopped. Erika: "when we get these alerts, does the
+// tool adjust the blog? If not, it should."
+//
+// It rewrites ONLY the sentences carrying an unsupported figure, and it does
+// not get to invent a replacement: the instruction is to drop the number and
+// keep the point, or use a figure a selected source actually states. That is
+// the same remedy the report already prints, carried out instead of described.
+//
+// Reuses the select-and-rewrite splice, so the rest of the post is untouched
+// and Undo restores the exact prior HTML.
+function sentencesWithFigures(draft, figures){
+  // Split on sentence ends, keeping enough context to find the span again.
+  const sentences = String(draft||'').split(/(?<=[.!?])\s+/);
+  const out = [];
+  for(const f of figures){
+    const hit = sentences.find(x => x.indexOf(f.raw) >= 0);
+    if(hit && !out.some(o => o.sentence === hit)) out.push({sentence:hit, figures:[f.raw]});
+    else if(hit){ const o = out.find(o => o.sentence === hit); if(o.figures.indexOf(f.raw)<0) o.figures.push(f.raw); }
+  }
+  return out;
+}
+
+async function fixFlaggedFigures(){
+  const status = document.getElementById('factfix-status');
+  const say = m => { if(status) status.textContent = m; };
+  const box = document.getElementById('blog-output');
+  if(!box){ say('No blog on screen.'); return; }
+  const draft = box.innerText || '';
+  const selected = (typeof researchSources!=='undefined'?researchSources:[]).filter(x=>x.selected);
+  const r = factCheckDraft(draft, selected, currentStream);
+  const bad = r.figures.filter(f=>!f.ok);
+  if(!bad.length){ say('Nothing flagged to fix.'); return; }
+
+  const targets = sentencesWithFigures(draft, bad);
+  if(!targets.length){ say('Could not locate those figures in the text \u2014 edit by hand.'); return; }
+
+  say('Rewriting ' + targets.length + ' sentence' + (targets.length===1?'':'s') + '\u2026');
+  const sourceLines = selected.map(x => '- ' + [x.source, x.title, x.snippet].filter(Boolean).join(' \u2014 ').slice(0,300)).join('\n');
+  const voice = voicePrompts[currentStream] || '';
+
+  let fixed = 0, failed = 0;
+  for(const t of targets){
+    const prompt = voice + '\n' + HOUSE_STYLE
+      + '\n\nOne sentence from a published draft carries a figure that NO selected source supports. Rewrite that one sentence.\n\n'
+      + 'THE SENTENCE:\n---\n' + t.sentence + '\n---\n\n'
+      + 'THE UNSUPPORTED FIGURE' + (t.figures.length>1?'S':'') + ': ' + t.figures.join(', ') + '\n\n'
+      + (sourceLines ? ('THE SELECTED SOURCES \u2014 the only figures you may use:\n' + sourceLines + '\n\n') : 'There are NO selected sources, so you may not use any figure at all.\n\n')
+      + 'Rules: keep the point the sentence makes. DROP the unsupported figure and say the thing without it, OR replace it with a figure one of the sources above actually states, naming that source. Invent nothing \u2014 no new number, no new source, no hedge like "studies show". Keep the voice and roughly the length. A sentence without a figure is publishable; an invented figure is not.\n\n'
+      + 'Return ONLY the rewritten sentence. No preamble, no quotes around it, no commentary.';
+    try{
+      const data = await callClaude({model:MODEL_CREATIVE, max_tokens:500, messages:[{role:'user', content:prompt}]});
+      const out = (claudeText(data)||'').trim();
+      if(!out) { failed++; continue; }
+      // Find the sentence in the live DOM and splice it, so the rest is untouched.
+      const range = findTextRange(box, t.sentence);
+      if(!range){ failed++; continue; }
+      blogRewriteRange = range;
+      spliceBlogRewrite(out);
+      fixed++;
+    }catch(e){ failed++; }
+  }
+  const undo = document.getElementById('factfix-undo');
+  if(undo && fixed) undo.style.display = '';
+  say(fixed + ' rewritten' + (failed ? ', ' + failed + ' could not be placed \u2014 edit those by hand' : '') + '. Re-run the check to confirm.');
+  if(fixed) renderBlogTellWarn();
+}
+
+// Locate a run of text inside the contenteditable and return a Range over it.
+// Walks text nodes so a sentence spanning inline markup is still found.
+function findTextRange(root, needle){
+  const want = String(needle||'').replace(/\s+/g,' ').trim();
+  if(!want) return null;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+  const nodes = []; let n;
+  while((n = walker.nextNode())) nodes.push(n);
+  let joined = '', map = [];
+  for(const node of nodes){
+    const txt = node.nodeValue || '';
+    for(let i=0;i<txt.length;i++){ map.push({node, offset:i}); }
+    joined += txt;
+  }
+  const flat = joined.replace(/\s+/g,' ');
+  // Build an index from the collapsed string back to the original positions.
+  const idxMap = []; let prevSpace = false;
+  for(let i=0;i<joined.length;i++){
+    const ch = joined[i], isSpace = /\s/.test(ch);
+    if(isSpace){ if(prevSpace) continue; prevSpace = true; } else prevSpace = false;
+    idxMap.push(i);
+  }
+  const at = flat.indexOf(want);
+  if(at < 0) return null;
+  const startRaw = idxMap[at], endRaw = idxMap[Math.min(at + want.length - 1, idxMap.length - 1)];
+  if(startRaw === undefined || endRaw === undefined) return null;
+  const a = map[startRaw], b = map[endRaw];
+  if(!a || !b) return null;
+  const range = document.createRange();
+  range.setStart(a.node, a.offset);
+  range.setEnd(b.node, b.offset + 1);
+  return range;
 }
 
 function buildGEO(stream){
